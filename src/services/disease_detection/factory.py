@@ -1,4 +1,5 @@
 from dataclasses import replace
+from typing import TypeGuard
 
 from PIL import Image
 
@@ -54,7 +55,7 @@ def enabled_providers() -> list[str]:
     return [p.name for p in (_yolo, _kindwise, _gemini) if p is not None]
 
 
-def _confident(result: DetectionResult | None, threshold: float) -> bool:
+def _confident(result: DetectionResult | None, threshold: float) -> TypeGuard[DetectionResult]:
     """True when a provider produced an answer we trust at `threshold`."""
     return (
         result is not None
@@ -96,7 +97,11 @@ async def detect_disease(
     failed escalation returns None rather than the answer that triggered it.
     """
     result = await _yolo.detect(image, raw, content_type)
-    if _confident(result, settings.YOLO_DISEASE_CONF):
+    # A local "healthy" verdict is never served on its own: the model knows only
+    # its own crops, so a diseased leaf of any other crop (olive, citrus, ...)
+    # comes back as a confident "<crop> leaf". A false healthy is this service's
+    # worst failure, so it always buys a second opinion.
+    if _confident(result, settings.YOLO_DISEASE_CONF) and not result.is_healthy:
         return result
     previous = "yolo"
 
