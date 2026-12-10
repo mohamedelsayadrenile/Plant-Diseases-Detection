@@ -55,7 +55,7 @@ All configuration lives in `.env` and is loaded by `src/core/config.py`. Nothing
 | `LEAF_MODEL_PATH` | `./yolo11x_leaf.pt` | Path to the leaf detection checkpoint |
 | `DISEASE_MODEL_PATH` | `./PlantDiseaseDetection.pt` | Path to the disease detection checkpoint |
 | `LEAF_CONF` | `0.15` | Confidence threshold for the leaf gate |
-| `YOLO_DISEASE_CONF` | `0.60` | Local disease detections at or above this are trusted; below it the Kindwise fallback is asked instead. A local *healthy* verdict is never trusted on its own and always escalates |
+| `YOLO_DISEASE_CONF` | `0.35` | Local detections at or above this are trusted; below it the Kindwise fallback is asked instead |
 | `DEVICE` | `cuda:0` | Inference device — `cuda:0`, `cuda:1`, or `cpu` |
 | `IMAGE_SIZE` | `640` | Inference image size (both models were trained at 640) |
 | `KINDWISE_API_URL` | `https://crop.kindwise.com/api/v1` | Base URL of the second provider |

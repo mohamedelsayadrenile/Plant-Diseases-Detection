@@ -13,9 +13,7 @@ class Settings(BaseSettings):
     LEAF_CONF: float = 0.15
     # Acceptance threshold applied in Python, not YOLO's own conf floor. Below
     # this the local answer is not trusted and Kindwise is asked instead.
-    # 0.60 because the model's wrong-crop answers on crops it was never trained
-    # on (olive, citrus) score up to 0.56.
-    YOLO_DISEASE_CONF: float = 0.60
+    YOLO_DISEASE_CONF: float = 0.35
     DEVICE: str = "cuda:0"
     IMAGE_SIZE: int = 640
     KINDWISE_API_URL: str = "https://crop.kindwise.com/api/v1"
