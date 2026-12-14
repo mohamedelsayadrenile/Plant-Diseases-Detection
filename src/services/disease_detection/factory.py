@@ -86,18 +86,23 @@ def _describe(result: DetectionResult | None) -> str:
     return f"{label} {result.confidence:.2f}" if result.confidence is not None else label
 
 
+def _has_verdict(result: DetectionResult | None) -> bool:
+    """True when a provider named a disease or called the plant healthy."""
+    return result is not None and (result.disease is not None or result.is_healthy is not None)
+
+
 async def detect_disease(
     image: Image.Image, raw: bytes, content_type: str
 ) -> DetectionResult | None:
     """Ask each provider in turn, stopping at the first answer we trust.
 
-    Returns None when no provider produced an answer we are willing to stand
-    behind. An answer rejected on confidence grounds is never served, so a
-    failed escalation returns None rather than the answer that triggered it.
+    When a later provider gives no answer (quota, outage), fall back to the
+    latest low-confidence verdict we already have rather than returning nothing.
     """
     result = await _yolo.detect(image, raw, content_type)
     if _confident(result, settings.YOLO_DISEASE_CONF):
         return result
+    fallback = result if _has_verdict(result) else None
     previous = "yolo"
 
     if _kindwise is not None:
@@ -109,10 +114,16 @@ async def detect_disease(
             return result
         if _confident(result, settings.KINDWISE_CONF):
             return await _with_message(result)
+        if _has_verdict(result):
+            fallback = await _with_message(result)
         previous = "kindwise"
 
     if _gemini is not None:
         logger.info("escalating to gemini (%s=%s)", previous, _describe(result))
-        return await _gemini.detect(image, raw, content_type)
+        result = await _gemini.detect(image, raw, content_type)
+        if result is not None:
+            return result
 
-    return None
+    if fallback is not None:
+        logger.warning("escalation gave no answer, serving low-confidence fallback (%s)", _describe(fallback))
+    return fallback
