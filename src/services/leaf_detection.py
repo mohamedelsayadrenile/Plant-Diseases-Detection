@@ -13,6 +13,7 @@ logger = get_logger(__name__)
 # better to land than "leaf".
 LEAF_PROMPTS = [
     "a close-up photo of a plant leaf",
+    "a photo of a single leaf on a plain background",
     "a photo of plant leaves with disease spots",
     "a photo of a crop plant's leaves",
 ]
