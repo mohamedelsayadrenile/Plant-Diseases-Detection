@@ -8,9 +8,14 @@ ROOT = Path(__file__).resolve().parents[2]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
 
-    LEAF_MODEL_PATH: str = str(ROOT / "yolo11x_leaf.pt")
+    # Zero-shot leaf gate (SigLIP 2). Leaf scores sit near 1.0 and look-alikes
+    # near 0, so the threshold is not sensitive anywhere in 0.4-0.9.
+    LEAF_MODEL_ID: str = "google/siglip2-so400m-patch14-384"
+    LEAF_THRESHOLD: float = 0.5
+    # Separate from DEVICE: this ~1B-param model belongs on the GPU even when
+    # the YOLO disease model runs on CPU.
+    LEAF_DEVICE: str = "cuda:0"
     DISEASE_MODEL_PATH: str = str(ROOT / "PlantDiseaseDetection.pt")
-    LEAF_CONF: float = 0.15
     # Acceptance threshold applied in Python, not YOLO's own conf floor. Below
     # this the local answer is not trusted and Kindwise is asked instead.
     YOLO_DISEASE_CONF: float = 0.35

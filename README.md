@@ -1,11 +1,11 @@
 # Plant Disease Detection API
 
-A small FastAPI service that runs two YOLO models sequentially over an uploaded plant image, escalating to two remote providers when the local model is not confident:
+A small FastAPI service that gates an uploaded plant image with a zero-shot SigLIP 2 leaf check, runs a YOLO disease model on it, escalating to two remote providers when the local model is not confident:
 
 ```
 Image
   ↓
-Leaf YOLO (yolo11x_leaf.pt)  ── no leaf ──→  {"is_plant": false, ...nulls}
+Leaf gate (SigLIP 2)         ── no leaf ──→  {"is_plant": false, ...nulls}
   ↓ leaf detected
 Disease YOLO (PlantDiseaseDetection.pt)     ── conf ≥ YOLO_DISEASE_CONF ──→  {"source": "yolo", ...}
   ↓ below YOLO_DISEASE_CONF, or nothing detected
@@ -17,7 +17,7 @@ Gemini (gemini-2.5-flash-lite)              ── answered ──→  {"source"
 {"is_plant": true, "disease": null, "is_healthy": null}
 ```
 
-The leaf model is purely a gate. If it finds no leaf, the disease model never runs. If it passes, the disease model receives the **original uploaded image** — not leaf crops.
+The leaf model is purely a gate. It scores the image against "plant leaf" captions and look-alike captions (people, green clothes, furniture, vegetables, ...); below `LEAF_THRESHOLD` the disease model never runs. If it passes, the disease model receives the **original uploaded image** — not leaf crops.
 
 The local model is always the primary provider and is always asked first, so a confident local answer never costs an API call. Each subsequent provider is consulted only when the previous one came back below its threshold or with no answer at all. Two rules hold throughout the chain:
 
@@ -34,10 +34,9 @@ The API returns JSON only. It never returns an annotated or processed image.
 
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
-- The two model checkpoints in the project root (or wherever `.env` points):
-  - `yolo11x_leaf.pt` (~109 MB) — 1 class: `leaf`
-  - `PlantDiseaseDetection.pt` (~436 MB) — 116 classes
-- A CUDA GPU is optional; set `DEVICE=cpu` to run on CPU.
+- `PlantDiseaseDetection.pt` (~436 MB, 116 classes) in the project root (or wherever `.env` points)
+- The leaf gate `google/siglip2-so400m-patch14-384` (~4.5 GB download on first start, ~2 GB VRAM in fp16), fetched from Hugging Face into the local cache
+- A CUDA GPU for the leaf gate (`LEAF_DEVICE`); the disease model can run on CPU with `DEVICE=cpu`.
 
 ## Setup
 
@@ -52,12 +51,13 @@ All configuration lives in `.env` and is loaded by `src/core/config.py`. Nothing
 
 | Variable | Default | Description |
 |---|---|---|
-| `LEAF_MODEL_PATH` | `./yolo11x_leaf.pt` | Path to the leaf detection checkpoint |
+| `LEAF_MODEL_ID` | `google/siglip2-so400m-patch14-384` | Hugging Face id of the leaf gate model |
 | `DISEASE_MODEL_PATH` | `./PlantDiseaseDetection.pt` | Path to the disease detection checkpoint |
-| `LEAF_CONF` | `0.15` | Confidence threshold for the leaf gate |
+| `LEAF_THRESHOLD` | `0.5` | Minimum leaf score (0-1) for the gate to pass |
+| `LEAF_DEVICE` | `cuda:0` | Device for the leaf gate |
 | `YOLO_DISEASE_CONF` | `0.35` | Local detections at or above this are trusted; below it the Kindwise fallback is asked instead |
-| `DEVICE` | `cuda:0` | Inference device — `cuda:0`, `cuda:1`, or `cpu` |
-| `IMAGE_SIZE` | `640` | Inference image size (both models were trained at 640) |
+| `DEVICE` | `cuda:0` | Disease model device — `cuda:0`, `cuda:1`, or `cpu` |
+| `IMAGE_SIZE` | `640` | Disease model inference size (it was trained at 640) |
 | `KINDWISE_API_URL` | `https://crop.kindwise.com/api/v1` | Base URL of the second provider |
 | `KINDWISE_API_KEY` | *(empty)* | Kindwise API key. Leave empty to disable that provider |
 | `KINDWISE_TIMEOUT` | `20.0` | Per-request timeout, in **seconds**, for the Kindwise call |
@@ -79,7 +79,7 @@ the highest-scoring box of a cluster either way.
 uv run uvicorn src.main:app --reload
 ```
 
-Both models load once at startup, not per request. With `--reload` every code change re-loads ~545 MB of checkpoints, so expect a pause after each save.
+Both models load once at startup, not per request. With `--reload` every code change re-loads the SigLIP 2 leaf gate (~2 GB in fp16) and the disease checkpoint (~436 MB), so expect a pause after each save.
 
 ## Endpoints
 
@@ -239,7 +239,7 @@ so it is checked explicitly.
 
 ## Known limitations
 
-- **The leaf gate produces false positives, so `is_plant: true` is weak on its own.** `yolo11x_leaf.pt` detects a "leaf" in a solid blue image at 0.883–0.96 confidence. Raising `LEAF_CONF` does not help at that confidence — it is a limitation of the checkpoint, not the threshold. Kindwise's plant check is the only thing that can overturn it, and it is only consulted when the local disease model is unsure. A confident local detection on a non-plant image will therefore still report `is_plant: true`. In practice the two failures tend to coincide: on that same blue image the disease model returns only a weak `banana leaf` (0.11), which escalates, and Kindwise then correctly returns `is_plant: false`.
+- **The leaf gate is zero-shot, so `is_plant: true` is still a model judgement.** On a 32-image check (13 real leaves; people, green clothes/furniture/car/wall, broccoli, lawn, animals, a solid blue image) every leaf scored ≥ 0.98 and every look-alike ≤ 0.31, but it has not been measured on real farmer uploads. The old `yolo11x_leaf.pt` gate passed 8 of those 18 look-alikes, and a solid blue image at 0.88–0.96. If a look-alike gets through, add a caption for it to `OTHER_PROMPTS` in `src/services/leaf_detection.py` before raising `LEAF_THRESHOLD`.
 - **`is_plant: true` with everything else null is ambiguous.** It covers "the fallback was unreachable or also unsure" and "the local model was unsure and the fallback is disabled". The application log distinguishes them.
 - **Re-encoding can change the result.** The same photo saved as `.webp` returned `potato late blight` (0.68) where the JPEG returned `potato early blight` (0.64) — lossy compression is enough to reorder two closely scored classes. Kindwise shows the same sensitivity: the same image sent as webp returned `late blight` (0.525) where the JPEG returned `Alternaria brown spot` (0.605). This is why the fallback receives the original upload bytes untouched.
 - The 116-class list contains near-duplicates from two merged training sets (`corn rust` / `Corn rust leaf`, `corn smut` / `Corn Smut`), so the reported class name may vary in capitalization and wording between similar images.
